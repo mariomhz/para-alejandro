@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Para Alejandro</title>
+<meta name="description" content="Una carta para ti.">
+<meta name="robots" content="noindex">
+<meta property="og:title" content="Para Alejandro">
+<meta property="og:description" content="Una carta para ti.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#d0d2d3">
+<style>
+@font-face{font-family:Cormorant;src:url(cormorant.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Cormorant;src:url(cormorant-italic.woff2) format("woff2");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"Instrument Sans";src:url(instrument.woff2) format("woff2");font-weight:400;font-display:swap}
+:root{color-scheme:light;--ink:#26282a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#d0d2d3;color:var(--ink);font:400 16px/1.65 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+.wall{position:fixed;inset:0;width:100%;height:100%}
+.wall img{width:100%;height:100%;object-fit:cover;display:block;filter:brightness(.95)}
+main{position:relative;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:clamp(24px,5vh,64px) 22px;overflow:clip}
+canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.sheet{position:relative;width:100%;max-width:560px;padding:clamp(34px,9vw,68px) clamp(26px,8vw,68px) clamp(30px,8vw,60px);background:#f7f6f3;box-shadow:0 14px 34px -12px #0005}
+h1{margin:0;font:400 clamp(54px,16.5vw,96px)/1 Cormorant,Garamond,Georgia,serif}
+.sub{margin:.1em 0 1.5em;font:italic 400 clamp(23px,6.2vw,30px)/1.25 Cormorant,Garamond,Georgia,serif}
+.sheet p:not([class]){margin:0 0 1em}
+.sheet .sign{margin:.7em 0 0;font:italic 400 40px/1.1 Cormorant,Garamond,Georgia,serif}
+/* with WebGL the paper is drawn on the canvas, under the real text */
+.gl .sheet{background:none;box-shadow:none}
+.gl .sheet>*{opacity:0}
+.gl.flat .sheet>*{opacity:1;transition:opacity .35s}
+#open{position:absolute;left:0;top:0;width:100%;height:100vh;height:100svh;border:0;padding:0;background:none;color:var(--ink);cursor:pointer;display:none;-webkit-tap-highlight-color:transparent}
+.gl.ball #open{display:block}
+#open span{position:absolute;left:0;right:0;top:calc(50% + min(31vw,31vh,190px) + 14px);font:italic 400 27px/1.2 Cormorant,Garamond,Georgia,serif}
+#open:focus-visible{outline:2px solid var(--ink);outline-offset:-10px}
+</style>
+</head>
+<body>
+<picture class="wall" aria-hidden="true">
+  <source media="(min-aspect-ratio:1/1)" srcset="wall-wide.jpg">
+  <img src="wall-tall.jpg" alt="">
+</picture>
+<main id="stage">
+  <canvas id="paper" aria-hidden="true"></canvas>
+  <article class="sheet" id="sheet">
+    <h1>Alejandro</h1>
+    <p class="sub">Feliz comienzo.</p>
+    <p>Estás empezando una etapa nueva y quería desearte lo mejor.</p>
+    <p>Ojalá no pierdas las ganas con las que llegaste. Habrá días en que todo salga a la primera y otros en que no salga nada. Los dos cuentan.</p>
+    <p>Disfruta de cada día, también de los normales: el café, las risas con la gente, eso que ayer no entendías y hoy sí.</p>
+    <p>No te agobies por las pequeñeces. Casi todo tiene arreglo, y lo que hoy parece enorme, en un mes ni lo recuerdas.</p>
+    <p>Y si algún día se te hace cuesta arriba, pide ayuda. No estás solo.</p>
+    <p class="sign">Un abrazo</p>
+  </article>
+  <button id="open" type="button" aria-label="Abrir la carta"><span>Ábrela</span></button>
+</main>
+
+<script src="crease.js"></script>
+<script src="ball.js"></script>
+<script>
+{
+const root = document.documentElement, $ = id => document.getElementById(id);
+const stage = $('stage'), sheet = $('sheet'), canvas = $('paper');
+const calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+/* One surface, two poses. T=0: the sheet is wrapped round a ball and strongly folded.
+   T=1: it is flat, with only faint creases left. Each area opens at its own moment. */
+const SURFACE = `#version 300 es
+precision highp float;
+in vec2 uv; uniform float T, R, shadow; uniform vec2 size, view, centre; uniform sampler2D folds, ball; uniform ivec2 cells;
+out vec2 vUv; out vec3 vT, vB; out float vOpen, vDeep;
+const float PI = 3.04;
+vec2 tuv(vec2 a){ float k = max(size.x, size.y*.5); return .5 + (a-.5)*size/vec2(k, k*2.); }
+float ease(float x){ return x*x*x*(x*(x*6.-15.)+10.); }
+float opened(vec2 a){
+  vec2 q = a*2.-1.;
+  float late = .5 + .28*sin(3.1*q.x+1.) + .22*sin(2.7*q.y-2.*q.x+.6);
+  return ease(clamp(T*1.45 - late*.45, 0., 1.));
+}
+mat3 spin(float a, vec3 n){ n = normalize(n); float c = cos(a), s = sin(a), o = 1.-c;
+  return mat3(o*n.x*n.x+c, o*n.x*n.y+n.z*s, o*n.x*n.z-n.y*s, o*n.x*n.y-n.z*s, o*n.y*n.y+c, o*n.y*n.z+n.x*s, o*n.x*n.z+n.y*s, o*n.y*n.z-n.x*s, o*n.z*n.z+c); }
+vec3 surf(ivec2 g){
+  g = clamp(g, ivec2(0), cells); vec2 a = vec2(g)/vec2(cells);
+  float e = min(opened(a), 1.), c = max(0., 1.-e), m = c*e*4.;
+  vec2 q = vec2(a.x*2.-1., 1.-a.y*2.), disc = q*sqrt(1.-q.yx*q.yx*.5), flat_ = q*size*.5;
+  // the sheet uncurls from a sphere to a plane...
+  vec2 p = mix(disc*R*PI, flat_, e);
+  float f = PI*length(disc)*c, l = length(p); vec2 d = l > 1e-4 ? p/l : vec2(0);
+  vec3 n = vec3(d*sin(f), cos(f));
+  vec3 P = f > .05 ? vec3(p*sin(f)/f, -l*(1.-cos(f))/f) : vec3(p*(1.-f*f/6.), -l*f*.5);
+  P.z += R*(1.-ease(T));
+  // ...carrying the crumple with it, which relaxes into shallow creases
+  float w = PI*length(disc); vec2 dd = length(disc) > 1e-4 ? disc/length(disc) : vec2(0);
+  P += (texelFetch(ball, g, 0).xyz - vec3(dd*sin(w), cos(w)))*R*pow(c, .6)*(1.+m*.5);
+  vec3 k = texture(folds, tuv(a)).rgb*2.-1.;
+  P += n*k.r*(R*.4*m + 5.) + vec3(k.gb, 0)*R*.25*m;
+  return spin(1.1*(1.-ease(min(1., T*1.15))), vec3(.75, 1, .35))*P;
+}
+void main(){
+  ivec2 g = ivec2(uv*vec2(cells) + .5), x = ivec2(1,0), y = ivec2(0,1);
+  vec3 P = surf(g);
+  vT = normalize(surf(g+x) - surf(g-x)); vB = normalize(surf(g+y) - surf(g-y));
+  vUv = uv; vOpen = opened(uv); vDeep = P.z/R;
+  float wall = -R*1.1*(1.-ease(T)) - 7.;
+  if (shadow > .5) { P.xy += vec2(.42,-.55)*(P.z-wall); P.z = wall; }
+  float w = 1. - P.z/1600.;
+  vec2 c = (centre + vec2(P.x, -P.y)/w)/view*2.-1.;
+  gl_Position = vec4(c.x*w, -c.y*w, -P.z/3000.*w, w);
+}`;
+const PAPER = `#version 300 es
+precision highp float;
+in vec2 vUv; in vec3 vT, vB; in float vOpen, vDeep; out vec4 o;
+uniform float T, shadow, inkOn; uniform vec2 size; uniform sampler2D normals, ink;
+void main(){
+  if (shadow > .5) { o = vec4(1); return; }
+  float k = max(size.x, size.y*.5);
+  vec3 m = texture(normals, .5 + (vUv-.5)*size/vec2(k, k*2.)).rgb*2.-1.;
+  vec3 tx = normalize(vT), ty = normalize(vB), n = normalize(cross(ty, tx));
+  float rough = mix(.45, .26, vOpen);
+  n = normalize(n - tx*m.r*rough - ty*m.g*rough);
+  float front = 1.; if (!gl_FrontFacing) { n = -n; front = 0.; }
+  vec3 L = normalize(vec3(-.5, .62, .62));
+  float d = dot(n, L), lit = .60 + .46*smoothstep(-.55, 1., d);
+  float c = 1.-vOpen;
+  lit *= mix(1., .80 + .20*smoothstep(-.55, .35, m.b), c);      // deep folds hold shadow
+  lit *= mix(1., .80 + .20*smoothstep(-1., .7, vDeep), c);
+  lit *= mix(.93, 1., max(front, c*.6));
+  vec3 col = mix(vec3(.80,.82,.85), vec3(1.,.992,.972), smoothstep(.5, 1.02, lit))*lit;
+  float i = texture(ink, vUv).a*inkOn*front*mix(.17, 1., smoothstep(0., .55, vOpen));
+  o = vec4(mix(min(col, 1.), vec3(.149,.157,.165), i), 1);
+}`;
+const QUAD = `#version 300 es
+in vec2 uv; out vec2 p; void main(){ p = uv; gl_Position = vec4(uv*2.-1., .999, 1); }`;
+const BLUR = `#version 300 es
+precision highp float; in vec2 p; out vec4 o; uniform sampler2D mask; uniform vec2 px; uniform float a;
+void main(){ float s = 0., w = 0.; for (int i = 0; i < 90; i++) { float r = sqrt((float(i)+.5)/90.), t = float(i)*2.39996, g = exp(-2.2*r*r);
+  s += g*texture(mask, p + r*vec2(cos(t), sin(t))*px).r; w += g; } o = vec4(.07,.08,.10,1)*(s/w*a); }`;
+
+let gl, paper, blur, mask, grid, quad, count, box, ready = false, T = 0, ink = 1;
+const image = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+
+function program(vs, fs) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x);
+    if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(x));
+    gl.attachShader(p, x);
+  }
+  gl.bindAttribLocation(p, 0, 'uv'); gl.linkProgram(p);
+  const u = {}; return { use() { gl.useProgram(p); return n => u[n] ??= gl.getUniformLocation(p, n); } };
+}
+function texture(unit, source, mip) {
+  gl.activeTexture(gl.TEXTURE0 + unit); const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+  if (source) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  for (const a of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, a, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+  if (mip) gl.generateMipmap(gl.TEXTURE_2D);
+  return t;
+}
+
+/* Copy the real letter, line by line, onto the paper's texture */
+let inkTex;
+function writeInk() {
+  const r = sheet.getBoundingClientRect(), s = Math.min(2.5, Math.max(2, devicePixelRatio || 1));
+  const c = document.createElement('canvas'); c.width = r.width * s; c.height = r.height * s;
+  const g = c.getContext('2d'); g.scale(s, s); g.fillStyle = '#000';
+  for (const el of sheet.children) {
+    const node = el.firstChild, st = getComputedStyle(el), range = document.createRange(), text = node.data;
+    g.font = `${st.fontStyle} ${st.fontWeight} ${st.fontSize} ${st.fontFamily}`;
+    const up = g.measureText('x').fontBoundingBoxAscent;
+    let from = 0, at = null;
+    const put = (to, q) => g.fillText(text.slice(from, to).trimEnd(), q.left - r.left, q.top - r.top + up);
+    for (let i = 0; i < text.length; i++) {
+      range.setStart(node, i); range.setEnd(node, i + 1);
+      const q = range.getClientRects()[0]; if (!q || !q.width) continue;
+      if (at && q.top > at.top + 4) { put(i, at); from = i; at = q; } else at ??= q;
+    }
+    if (at) put(text.length, at);
+  }
+  if (inkTex) gl.deleteTexture(inkTex);
+  inkTex = texture(2, c, true);
+}
+
+function fit() {
+  const s = stage.getBoundingClientRect(), r = sheet.getBoundingClientRect(), vh = Math.min(innerHeight, s.height);
+  const dpr = Math.min(devicePixelRatio || 1, 2.5, Math.sqrt(7e6 / (s.width * s.height)));
+  canvas.width = Math.round(s.width * dpr); canvas.height = Math.round(s.height * dpr);
+  box = { w: s.width, h: s.height, W: r.width, H: r.height, x: r.left - s.left + r.width / 2, y: r.top - s.top + r.height / 2, ballY: $('open').offsetHeight / 2 || vh / 2, R: Math.min(innerWidth * .2, vh * .2, 124) };
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, mask.t);
+  mask.w = Math.ceil(s.width / 4); mask.h = Math.ceil(s.height / 4);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, mask.w, mask.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  writeInk();
+}
+
+function draw() {
+  const b = box, k = T * T * (3 - 2 * T);
+  const squeeze = T < .08 ? 1 - .07 * Math.sin(T / .08 * Math.PI) : 1;
+  const mesh = shadow => {
+    const u = paper.use();
+    gl.uniform1f(u('T'), T); gl.uniform1f(u('R'), b.R * squeeze); gl.uniform1f(u('shadow'), shadow); gl.uniform1f(u('inkOn'), ink);
+    gl.uniform2f(u('size'), b.W, b.H); gl.uniform2f(u('view'), b.w, b.h);
+    gl.uniform2f(u('centre'), b.x, b.ballY + (b.y - b.ballY) * k);
+    gl.uniform1i(u('folds'), 0); gl.uniform1i(u('ball'), 4); gl.uniform2i(u('cells'), BALL.x, BALL.y); gl.uniform1i(u('normals'), 1); gl.uniform1i(u('ink'), 2);
+    gl.bindVertexArray(grid); gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
+  };
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, mask.f); gl.viewport(0, 0, mask.w, mask.h);
+  gl.clearColor(0, 0, 0, 0); gl.disable(gl.DEPTH_TEST); gl.clear(gl.COLOR_BUFFER_BIT); mesh(1);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, mask.t);
+  const u = blur.use(), rad = 34 - 16 * k;
+  gl.uniform1i(u('mask'), 3); gl.uniform2f(u('px'), rad / b.w, rad / b.h); gl.uniform1f(u('a'), .40 - .04 * k);
+  gl.bindVertexArray(quad); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.enable(gl.DEPTH_TEST); mesh(0);
+}
+
+async function start() {
+  gl = canvas.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: true });
+  if (!gl) return;
+  const [n, f] = await Promise.all([image(NORMALS), image(FOLDS), document.fonts.load('40px Cormorant'), document.fonts.load('italic 40px Cormorant'), document.fonts.load('16px "Instrument Sans"')]);
+  paper = program(SURFACE, PAPER); blur = program(QUAD, BLUR);
+  texture(0, f); texture(1, n, true);
+  const raw = new Int16Array(Uint8Array.from(atob(BALL.data), c => c.charCodeAt(0)).buffer), pose3 = new Float32Array(raw.length / 3 * 4);
+  for (let i = 0, j = 0; i < raw.length; i += 3, j += 4) for (let k = 0; k < 3; k++) pose3[j + k] = raw[i + k] / 32767 * 1.6;
+  texture(4);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, BALL.x + 1, BALL.y + 1, 0, gl.RGBA, gl.FLOAT, pose3);
+  for (const f of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, f, gl.NEAREST);
+  mask = { t: texture(3), f: gl.createFramebuffer() };
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, mask.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, mask.t, 0);
+  const X = BALL.x, Y = BALL.y, v = [], id = [];
+  for (let y = 0; y <= Y; y++) for (let x = 0; x <= X; x++) v.push(x / X, y / Y);
+  for (let y = 0; y < Y; y++) for (let x = 0; x < X; x++) { const a = y * (X + 1) + x, b = a + X + 1; id.push(a, b, a + 1, a + 1, b, b + 1); }
+  count = id.length;
+  const vao = (data, index) => {
+    const o = gl.createVertexArray(); gl.bindVertexArray(o);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    if (index) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(index), gl.STATIC_DRAW); }
+    return o;
+  };
+  grid = vao(v, id); quad = vao([0, 0, 2, 0, 0, 2]);
+  root.classList.add('gl', 'ball');
+  fit(); ready = true;
+  if (calm) return finish();
+  draw();
+  $('open').addEventListener('click', open, { once: true });
+}
+function open() {
+  root.classList.remove('ball'); scrollTo(0, 0);
+  const t0 = performance.now(), long = 3400;
+  const step = now => {
+    T = Math.min(1, Math.max(0, now - t0) / long) ** .78; draw();
+    T < 1 ? requestAnimationFrame(step) : finish();
+  };
+  requestAnimationFrame(step);
+}
+function finish() {   // hand over from painted ink to the real, selectable text
+  T = 1; ink = 1; root.classList.remove('ball'); root.classList.add('flat');
+  const t0 = performance.now();
+  const step = now => { ink = calm ? 0 : Math.max(0, 1 - Math.max(0, now - t0 - 200) / 250); draw(); if (ink) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+let wait;
+addEventListener('resize', () => { clearTimeout(wait); wait = setTimeout(() => { if (ready && (T === 0 || T === 1)) { fit(); draw(); } }, 80); });
+canvas.addEventListener('webglcontextlost', () => { ready = false; root.classList.remove('gl', 'ball', 'flat'); canvas.hidden = true; });
+start().catch(e => { console.error(e); root.classList.remove('gl', 'ball'); canvas.hidden = true; });
+}
+</script>
+</body>
+</html>
